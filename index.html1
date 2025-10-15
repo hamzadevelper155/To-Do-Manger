@@ -1,0 +1,448 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Offline Todo Manager — Single File</title>
+  <style>
+    /* ===================
+       Offline Todo Manager
+       Single-file HTML app (no external deps)
+       Features:
+         - Tasks: title (required), notes, category (optional text), due date (optional)
+         - Mark complete/uncomplete, edit, delete
+         - Filters: All / Active / Completed
+         - Category filter + quick add category from task form
+         - Persisted in localStorage
+         - Responsive, centered; special layout for viewport widths between 480px and 640px
+       Helpful comments included in the code below
+       =================== */
+
+    :root{--bg:#0f1724;--card:#0b1220;--muted:#94a3b8;--accent:#60a5fa;--accent-2:#fbbf24;--success:#34d399}
+    html,body{height:100%;margin:0;font-family:Inter, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial}
+    body{background:linear-gradient(180deg,#07102a 0%, #081228 50%, #06121a 100%);color:#e6eef8;display:flex;align-items:center;justify-content:center;padding:28px}
+
+    /* Centered container with nice max width. App will look good on phones and desktop. */
+    .app{width:100%;max-width:640px;min-width:320px;background:linear-gradient(180deg,rgba(255,255,255,0.02),rgba(0,0,0,0.04));border-radius:12px;box-shadow:0 8px 30px rgba(2,6,23,0.7);overflow:hidden}
+
+    header{padding:18px 20px;border-bottom:1px solid rgba(255,255,255,0.03);display:flex;align-items:center;justify-content:space-between}
+    header h1{margin:0;font-size:18px;letter-spacing:0.2px}
+    header p{margin:0;color:var(--muted);font-size:12px}
+
+    main{display:grid;grid-template-columns:1fr;gap:12px;padding:18px}
+
+    /* Form */
+    .task-form{display:flex;flex-direction:column;gap:8px}
+    .row{display:flex;gap:8px}
+    .row .field{flex:1}
+    label{font-size:12px;color:var(--muted);display:block;margin-bottom:4px}
+    input[type=text], input[type=date], textarea, select{background:rgba(255,255,255,0.02);border:1px solid rgba(255,255,255,0.04);color:inherit;padding:10px;border-radius:8px;width:100%;box-sizing:border-box}
+    textarea{min-height:64px;resize:vertical}
+    .actions{display:flex;gap:8px;align-items:center}
+    button{background:var(--accent);border:none;color:#05273a;padding:10px 12px;border-radius:8px;cursor:pointer;font-weight:600}
+    button.secondary{background:transparent;border:1px solid rgba(255,255,255,0.06);color:var(--muted);font-weight:600}
+    .small{padding:8px 10px;font-size:13px}
+
+    /* Controls & Filters */
+    .controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+    .pill{background:rgba(255,255,255,0.02);padding:6px 8px;border-radius:999px;border:1px solid rgba(255,255,255,0.03);font-size:13px;color:var(--muted)}
+    .filter-btn{cursor:pointer;padding:6px 10px;border-radius:8px;background:transparent;border:1px solid rgba(255,255,255,0.03)}
+    .filter-btn.active{background:linear-gradient(90deg,rgba(96,165,250,0.12),rgba(251,191,36,0.06));border-color:rgba(96,165,250,0.25)}
+
+    /* Task list */
+    .list{display:flex;flex-direction:column;gap:10px}
+    .task{display:flex;align-items:flex-start;gap:12px;padding:12px;border-radius:10px;background:rgba(255,255,255,0.015);border:1px solid rgba(255,255,255,0.02)}
+    .task .left{display:flex;flex-direction:column;gap:6px;flex:1}
+    .task .title{font-weight:700}
+    .task .meta{font-size:12px;color:var(--muted)}
+    .task .controls{margin-left:auto;display:flex;flex-direction:column;gap:6px}
+    .task .badge{background:rgba(255,255,255,0.03);padding:4px 8px;border-radius:999px;font-size:12px;color:var(--muted)}
+
+    /* Completed tasks styling */
+    .task.completed{opacity:0.65;text-decoration:line-through}
+    .task .complete-toggle{cursor:pointer;border:1px solid rgba(255,255,255,0.03);padding:8px;border-radius:8px;background:transparent}
+
+    footer{padding:12px 18px;border-top:1px solid rgba(255,255,255,0.03);display:flex;justify-content:space-between;align-items:center;color:var(--muted);font-size:13px}
+
+    /* Special layout rules for viewports between 480px and 640px as requested */
+    @media (min-width:480px) and (max-width:640px){
+      .app{max-width:560px;padding:0}
+      main{padding:18px}
+      header h1{font-size:19px}
+      .row{flex-direction:row}
+    }
+
+    /* Small screens */
+    @media (max-width:479px){
+      body{padding:14px}
+      header{padding:12px}
+      main{padding:14px}
+    }
+
+    /* Tiny helper to show empty state */
+    .empty{padding:28px;text-align:center;color:var(--muted)}
+
+  </style>
+</head>
+<body>
+  <div class="app" role="application" aria-label="Offline Todo Manager">
+    <header>
+      <div>
+        <h1>Offline Todo Manager</h1>
+        <p>Tasks with categories, due dates — stored locally (no internet)</p>
+      </div>
+      <div class="pill" id="counts">0 tasks</div>
+    </header>
+
+    <main>
+      <!-- Task form: title required, optional category, optional due date, optional notes -->
+      <form id="taskForm" class="task-form" autocomplete="off">
+        <div class="row">
+          <div class="field">
+            <label for="title">Task title (required)</label>
+            <input id="title" name="title" type="text" placeholder="e.g. Fix header on landing page" required />
+          </div>
+          <div style="width:160px">
+            <label for="due">Due date (optional)</label>
+            <input id="due" name="due" type="date" />
+          </div>
+        </div>
+
+        <div class="row">
+          <div class="field">
+            <label for="category">Category (optional)</label>
+            <input id="category" name="category" type="text" placeholder="e.g. Work, Home, Shopping" />
+          </div>
+          <div style="width:140px">
+            <label for="priority">Priority</label>
+            <select id="priority" name="priority">
+              <option value="normal">Normal</option>
+              <option value="high">High</option>
+              <option value="low">Low</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label for="notes">Notes / description (optional)</label>
+          <textarea id="notes" name="notes" placeholder="Additional details..."></textarea>
+        </div>
+
+        <div class="actions">
+          <button id="addBtn" class="small" type="submit">Add task</button>
+          <button id="clearBtn" class="secondary small" type="button">Clear form</button>
+
+          <div style="margin-left:auto;display:flex;gap:8px;align-items:center">
+            <div class="pill">Sort: <select id="sortBy" style="margin-left:6px;background:transparent;border:none;color:inherit">
+              <option value="created">Created</option>
+              <option value="due">Due date</option>
+              <option value="priority">Priority</option>
+            </select></div>
+            <div class="pill">Category filter: <select id="categoryFilter" style="margin-left:6px;background:transparent;border:none;color:inherit">
+              <option value="">All</option>
+            </select></div>
+          </div>
+        </div>
+      </form>
+
+      <!-- Controls: filters and quick actions -->
+      <div class="controls">
+        <div>
+          <button class="filter-btn active" data-filter="all">All</button>
+          <button class="filter-btn" data-filter="active">Active</button>
+          <button class="filter-btn" data-filter="completed">Completed</button>
+        </div>
+        <div style="margin-left:auto;display:flex;gap:8px;align-items:center">
+          <div class="pill" id="activeCount">0 active</div>
+          <button id="clearCompleted" class="secondary small">Clear completed</button>
+          <button id="exportBtn" class="small secondary">Export JSON</button>
+          <button id="importBtn" class="small">Import</button>
+          <input id="importFile" type="file" accept="application/json" style="display:none" />
+        </div>
+      </div>
+
+      <!-- Task list -->
+      <section>
+        <div class="list" id="taskList"></div>
+        <div id="empty" class="empty" style="display:none">No tasks yet — add your first task above.</div>
+      </section>
+
+    </main>
+
+    <footer>
+      <div>Tip: Tasks are saved in your browser's storage. Use Export/Import to move between devices.</div>
+      <div>v1 — Offline · LocalStorage</div>
+    </footer>
+  </div>
+
+  <script>
+    // ===========================
+    // Offline Todo Manager JS
+    // Helpful comments included below explaining each part.
+    // ===========================
+
+    // Helper: safe JSON parse
+    function jparse(s, fallback){try{return JSON.parse(s)}catch(e){return fallback}}
+
+    // DOM elements
+    const taskForm = document.getElementById('taskForm');
+    const titleIn = document.getElementById('title');
+    const dueIn = document.getElementById('due');
+    const categoryIn = document.getElementById('category');
+    const notesIn = document.getElementById('notes');
+    const priorityIn = document.getElementById('priority');
+    const listEl = document.getElementById('taskList');
+    const emptyEl = document.getElementById('empty');
+    const countsEl = document.getElementById('counts');
+    const activeCountEl = document.getElementById('activeCount');
+    const filterBtns = Array.from(document.querySelectorAll('.filter-btn'));
+    const clearCompletedBtn = document.getElementById('clearCompleted');
+    const exportBtn = document.getElementById('exportBtn');
+    const importBtn = document.getElementById('importBtn');
+    const importFile = document.getElementById('importFile');
+    const sortBy = document.getElementById('sortBy');
+    const categoryFilter = document.getElementById('categoryFilter');
+
+    // Storage key
+    const STORAGE_KEY = 'offline_todo_manager_v1';
+
+    // App state
+    let tasks = []; // array of task objects
+    let currentFilter = 'all';
+
+    // Task object shape (for reference):
+    // { id, title, notes, category, due (ISO date or ''), priority ('normal'|'high'|'low'), createdAt (iso), completed (bool) }
+
+    // Load tasks from localStorage on startup
+    function load(){
+      const raw = localStorage.getItem(STORAGE_KEY);
+      tasks = jparse(raw, []);
+      if(!Array.isArray(tasks)) tasks = [];
+    }
+
+    // Save to localStorage
+    function save(){
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks));
+      render();
+    }
+
+    // Utility to generate a short id
+    function uid(){return Math.random().toString(36).slice(2,9)}
+
+    // Add task
+    function addTask(data){
+      const task = Object.assign({
+        id: uid(),
+        title:'',notes:'',category:'',due:'',priority:'normal',createdAt:new Date().toISOString(),completed:false
+      }, data);
+      tasks.push(task);
+      save();
+    }
+
+    // Update task
+    function updateTask(id, patch){
+      const t = tasks.find(x=>x.id===id);
+      if(!t) return;
+      Object.assign(t, patch);
+      save();
+    }
+
+    // Remove task
+    function removeTask(id){
+      tasks = tasks.filter(x=>x.id!==id);
+      save();
+    }
+
+    // Clear completed
+    function clearCompleted(){
+      tasks = tasks.filter(t=>!t.completed);
+      save();
+    }
+
+    // Export tasks as JSON file download
+    function exportJSON(){
+      const blob = new Blob([JSON.stringify(tasks, null, 2)], {type:'application/json'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = 'tasks-export.json';
+      document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+    }
+
+    // Import from file input
+    function handleImportFile(file){
+      const reader = new FileReader();
+      reader.onload = function(){
+        const data = jparse(reader.result, null);
+        if(!Array.isArray(data)) return alert('Invalid JSON: expected an array of tasks.');
+        // Basic validation: ensure shape contains title
+        const bad = data.filter(d=>!d.title);
+        if(bad.length) return alert('Some tasks are missing title field. Import aborted.');
+        tasks = data.map(d=>({id: d.id || uid(), title: d.title, notes: d.notes||'', category: d.category||'', due: d.due||'', priority: d.priority||'normal', createdAt: d.createdAt||new Date().toISOString(), completed: !!d.completed}));
+        save();
+      };
+      reader.readAsText(file);
+    }
+
+    // Helpers for rendering & filters
+    function uniqueCategories(){
+      const cats = tasks.map(t=> (t.category||'').trim()).filter(Boolean);
+      return Array.from(new Set(cats));
+    }
+
+    function applyFilter(list){
+      if(currentFilter==='active') return list.filter(t=>!t.completed);
+      if(currentFilter==='completed') return list.filter(t=>t.completed);
+      return list;
+    }
+
+    function applyCategoryFilter(list){
+      const cf = categoryFilter.value || '';
+      if(!cf) return list;
+      return list.filter(t => (t.category||'').toLowerCase() === cf.toLowerCase());
+    }
+
+    function sortTasks(list){
+      const s = sortBy.value;
+      const copy = list.slice();
+      if(s==='due'){
+        copy.sort((a,b)=>{
+          if(!a.due) return 1; if(!b.due) return -1; return a.due.localeCompare(b.due);
+        });
+      }else if(s==='priority'){
+        const map={high:0,normal:1,low:2}; copy.sort((a,b)=>map[a.priority]-map[b.priority]);
+      }else{
+        copy.sort((a,b)=>a.createdAt.localeCompare(b.createdAt));
+      }
+      return copy;
+    }
+
+    // Render the UI list
+    function render(){
+      // Update category filter options
+      const cats = uniqueCategories();
+      const prev = categoryFilter.value;
+      categoryFilter.innerHTML = '<option value="">All</option>' + cats.map(c=>`<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+      if([...categoryFilter.options].some(o=>o.value===prev)) categoryFilter.value = prev;
+
+      // Apply filters and sorting
+      let list = applyFilter(tasks);
+      list = applyCategoryFilter(list);
+      list = sortTasks(list);
+
+      // Update counts
+      countsEl.textContent = tasks.length + (tasks.length===1? ' task' : ' tasks');
+      activeCountEl.textContent = tasks.filter(t=>!t.completed).length + ' active';
+
+      // Render list
+      listEl.innerHTML = '';
+      if(list.length===0){ emptyEl.style.display='block'; } else { emptyEl.style.display='none'; }
+
+      list.forEach(task => {
+        const item = document.createElement('div');
+        item.className = 'task' + (task.completed ? ' completed' : '');
+
+        // Checkbox / toggle
+        const toggle = document.createElement('button');
+        toggle.className = 'complete-toggle';
+        toggle.title = task.completed ? 'Mark as not completed' : 'Mark as completed';
+        toggle.innerHTML = task.completed ? '✓' : '';
+        toggle.onclick = ()=> updateTask(task.id, {completed: !task.completed});
+
+        // Left content
+        const left = document.createElement('div'); left.className='left';
+        const title = document.createElement('div'); title.className='title'; title.textContent = task.title;
+        const meta = document.createElement('div'); meta.className='meta';
+        const bits = [];
+        if(task.category) bits.push('Category: ' + task.category);
+        if(task.priority) bits.push('Priority: ' + task.priority);
+        if(task.due) bits.push('Due: ' + task.due);
+        if(task.notes) bits.push(task.notes);
+        meta.textContent = bits.join(' • ');
+
+        left.appendChild(title); left.appendChild(meta);
+
+        // Controls (edit/delete)
+        const ctr = document.createElement('div'); ctr.className='controls';
+        const edit = document.createElement('button'); edit.className='small'; edit.textContent='Edit';
+        edit.onclick = ()=> openEditDialog(task);
+        const del = document.createElement('button'); del.className='small secondary'; del.textContent='Delete';
+        del.onclick = ()=>{ if(confirm('Delete this task?')) removeTask(task.id); };
+
+        ctr.appendChild(edit); ctr.appendChild(del);
+
+        item.appendChild(toggle);
+        item.appendChild(left);
+        item.appendChild(ctr);
+
+        listEl.appendChild(item);
+      });
+    }
+
+    // Escape helper for option values
+    function escapeHtml(s){return String(s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
+
+    // Open edit: populate form with task details, change button behavior temporarily
+    let editingId = null;
+    function openEditDialog(task){
+      editingId = task.id;
+      titleIn.value = task.title;
+      notesIn.value = task.notes||'';
+      categoryIn.value = task.category||'';
+      dueIn.value = task.due||'';
+      priorityIn.value = task.priority||'normal';
+      addBtn.textContent = 'Save changes';
+      addBtn.dataset.editing = '1';
+      window.scrollTo({top:0,behavior:'smooth'});
+    }
+
+    // Reset form
+    function clearForm(){
+      taskForm.reset();
+      editingId = null;
+      addBtn.textContent = 'Add task';
+      delete addBtn.dataset.editing;
+    }
+
+    // Form submit handler
+    taskForm.addEventListener('submit', function(e){
+      e.preventDefault();
+      const title = titleIn.value.trim();
+      if(!title) return alert('Title is required.');
+      const payload = { title: title, notes: notesIn.value.trim(), category: categoryIn.value.trim(), due: dueIn.value || '', priority: priorityIn.value };
+      if(addBtn.dataset.editing && editingId){
+        updateTask(editingId, payload);
+        clearForm();
+      }else{
+        addTask(payload);
+        taskForm.reset();
+      }
+    });
+
+    document.getElementById('clearBtn').addEventListener('click', clearForm);
+
+    // Filter buttons
+    filterBtns.forEach(b=>b.addEventListener('click', ()=>{
+      filterBtns.forEach(x=>x.classList.remove('active'));
+      b.classList.add('active'); currentFilter = b.dataset.filter; render();
+    }));
+
+    clearCompletedBtn.addEventListener('click', ()=>{ if(confirm('Remove all completed tasks?')){ clearCompleted(); } });
+    exportBtn.addEventListener('click', exportJSON);
+    importBtn.addEventListener('click', ()=> importFile.click());
+    importFile.addEventListener('change', (e)=>{ if(e.target.files && e.target.files[0]) handleImportFile(e.target.files[0]); e.target.value=''; });
+
+    // Category filter change
+    categoryFilter.addEventListener('change', render);
+    sortBy.addEventListener('change', render);
+
+    // Keyboard accessibility: Enter on title when focused + ctrl+enter to add? (simple)
+    titleIn.addEventListener('keydown', (e)=>{ if(e.key==='Enter' && !e.shiftKey){ e.preventDefault(); taskForm.dispatchEvent(new Event('submit')); } });
+
+    // Init
+    load(); render();
+
+    // Make app available offline note: this app saves/retrieves from localStorage only. If you want true offline caching for the file itself, save this file locally and open it (file://) or serve it — modern browsers allow localStorage on file pages in many cases.
+
+  </script>
+</body>
+</html>
